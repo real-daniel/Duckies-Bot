@@ -19,12 +19,14 @@ from .analytics import (
     wilson_interval,
 )
 from ..item_questions import (
+    InterpretedAnalyticsQuestion,
     ItemQuestionInterpreter,
     QuestionInterpreterUnavailableError,
     canonical_item_question,
     canonical_rank_question,
     validate_analytics_question,
 )
+from ..stat_queries import CharacterMetrics, StatQueryResult, execute_stat_query
 from .models import (
     HeroExperience,
     HeroAnalysis,
@@ -160,7 +162,7 @@ class DeadlockService:
 
     async def answer_question(
         self, question: str
-    ) -> ItemAnalysis | HeroAnalysis | RankedInsightsAnalysis:
+    ) -> ItemAnalysis | HeroAnalysis | RankedInsightsAnalysis | StatQueryResult:
         """Interpret and route a flexible current-patch analytics question."""
         if self.question_interpreter is None:
             return await self._answer_item_question(question)
@@ -177,6 +179,8 @@ class DeadlockService:
         interpretation = validate_analytics_question(
             interpretation, expected_game="deadlock"
         )
+        if interpretation.intent == "query":
+            return await self._answer_stat_query(interpretation)
         if interpretation.intent == "rank":
             return await self._answer_meta_ranking(interpretation)
         if interpretation.intent == "recommend":
@@ -275,6 +279,7 @@ class DeadlockService:
             hero=parsed.hero,
             comparison_item=parsed.comparison_item,
             comparison_stats=comparison_stats,
+            match_mode=api_match_mode,
         )
 
     async def _answer_hero_question(self, interpretation) -> HeroAnalysis:
@@ -340,6 +345,48 @@ class DeadlockService:
             verdict=verdict,
             comparison_hero=comparison_hero,
             comparison_stats=comparison_stats,
+            match_mode=match_mode,
+        )
+
+    async def _answer_stat_query(
+        self, interpretation: InterpretedAnalyticsQuestion
+    ) -> StatQueryResult:
+        query = interpretation.stat_query
+        assert query is not None
+        heroes, patch, ranks, match_mode = await self._analytics_context(interpretation)
+        rows = await self.client.get_hero_stats(
+            minimum_timestamp=patch.published_at,
+            minimum_badge=ranks.minimum_badge,
+            maximum_badge=ranks.maximum_badge,
+            match_mode=match_mode,
+        )
+        names = {hero.hero_id: hero.name for hero in heroes}
+        roster = (
+            CharacterMetrics(names[row.hero_id], row.matches, {
+                "win_rate": row.win_rate,
+                "pick_rate": row.pick_rate,
+                "kda": row.kda,
+                "damage": (
+                    row.total_player_damage / row.matches
+                    if row.total_player_damage is not None else None
+                ),
+                "kills": row.total_kills / row.matches if row.total_kills is not None else None,
+                "assists": row.total_assists / row.matches if row.total_assists is not None else None,
+            })
+            for row in rows if row.hero_id in names and row.matches > 0
+        )
+
+        def resolve(subject: str) -> str | None:
+            hero = resolve_hero(subject, heroes)
+            return hero.name if hero else None
+
+        return execute_stat_query(
+            query, roster, resolve,
+            limit=interpretation.result_limit,
+            direction=interpretation.sort_direction,
+            minimum_games=20,
+            scope=f"{ranks.rank_label} · {match_mode.replace(',', ' + ')} · {patch.title}",
+            source="Deadlock API",
         )
 
     async def _analytics_context(self, interpretation):
@@ -348,6 +395,10 @@ class DeadlockService:
             self._get_rank_assets(),
             self._get_latest_patch(),
         )
+        if interpretation.intent == "query":
+            for endpoint in (interpretation.minimum_rank, interpretation.maximum_rank):
+                if endpoint and parse_rank_filter(endpoint, ranks).minimum_badge is None:
+                    raise ValueError("I couldn't find that Deadlock rank.")
         rank_filter = parse_rank_filter(
             canonical_rank_question(interpretation),
             ranks,
@@ -392,7 +443,7 @@ class DeadlockService:
             rank_label=rank_filter.rank_label,
             minimum_badge=rank_filter.minimum_badge,
             maximum_badge=rank_filter.maximum_badge,
-            description="Current-patch heroes ranked from aggregate match results.",
+            description=match_mode.replace(",", " + "),
         )
 
     async def _answer_item_recommendations(self, interpretation) -> RankedInsightsAnalysis:
@@ -447,10 +498,7 @@ class DeadlockService:
             rank_label=rank_filter.rank_label,
             minimum_badge=rank_filter.minimum_badge,
             maximum_badge=rank_filter.maximum_badge,
-            description=(
-                "Hero-filtered purchases ranked by observed results; expensive late-game "
-                "items have survivorship bias."
-            ),
+            description=match_mode.replace(",", " + "),
         )
 
     async def _answer_hero_relationship(self, interpretation) -> RankedInsightsAnalysis:
@@ -536,11 +584,11 @@ class DeadlockService:
             rank_label=rank_filter.rank_label,
             minimum_badge=rank_filter.minimum_badge,
             maximum_badge=rank_filter.maximum_badge,
-            description=(
-                "Lowest subject win rates appear first for counters."
-                if interpretation.intent == "matchup" and comparison is None
-                else "Pair results from matches where both heroes appeared."
-            ),
+            description=" · ".join(filter(None, (
+                match_mode.replace(",", " + "),
+                "Same lane" if interpretation.lane_scope == "same_lane" else "",
+                f"{hero.name} WR" if interpretation.intent == "matchup" else "Pair WR",
+            ))),
         )
 
     async def player_lookup(

@@ -96,6 +96,7 @@ class ItemAnalysis:
     hero: HeroSummary | None = None
     comparison_item: ItemSummary | None = None
     comparison_stats: ItemStats | None = None
+    match_mode: str = "ranked"
 
     @property
     def win_rate_delta(self) -> float | None:
@@ -111,10 +112,10 @@ class HeroStats:
     losses: int
     matches: int
     bucket_matches_since_first_day: int
-    total_kills: int = 0
-    total_deaths: int = 0
-    total_assists: int = 0
-    total_player_damage: int = 0
+    total_kills: int | None = None
+    total_deaths: int | None = None
+    total_assists: int | None = None
+    total_player_damage: int | None = None
 
     @property
     def win_rate(self) -> float | None:
@@ -128,6 +129,8 @@ class HeroStats:
 
     @property
     def kda(self) -> float | None:
+        if self.total_kills is None or self.total_assists is None or self.total_deaths is None:
+            return None
         return (self.total_kills + self.total_assists) / max(self.total_deaths, 1)
 
 
@@ -155,6 +158,7 @@ class HeroAnalysis:
     verdict: str
     comparison_hero: HeroSummary | None = None
     comparison_stats: HeroStats | None = None
+    match_mode: str = "ranked"
 
     @property
     def win_rate_delta(self) -> float | None:
