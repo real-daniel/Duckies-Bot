@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 import discord
 
 from ..accounts.steam import STEAM_ID64_OFFSET
+from ..stat_queries import StatQueryResult
+from ..stat_query_formatter import build_stat_query_embed
 from .models import (
     HeroAnalysis,
     RankedInsightsAnalysis,
@@ -23,8 +25,10 @@ from ...presentation import field_name, finish_embed, make_embed
 
 
 def build_analysis_embed(
-    analysis: ItemAnalysis | HeroAnalysis | RankedInsightsAnalysis,
+    analysis: ItemAnalysis | HeroAnalysis | RankedInsightsAnalysis | StatQueryResult,
 ) -> discord.Embed:
+    if isinstance(analysis, StatQueryResult):
+        return build_stat_query_embed(analysis)
     if isinstance(analysis, RankedInsightsAnalysis):
         return build_ranked_insights_embed(analysis)
     if isinstance(analysis, HeroAnalysis):
@@ -72,6 +76,7 @@ def build_ranked_insights_embed(analysis: RankedInsightsAnalysis) -> discord.Emb
 
 def build_hero_analysis_embed(analysis: HeroAnalysis) -> discord.Embed:
     stats = analysis.stats
+    kda = f"{stats.kda:.2f}" if stats.kda is not None else "Unavailable"
     win_rate = stats.win_rate or 0.0
     delta = analysis.win_rate_delta
     tone = "success" if delta is not None and delta >= 0.03 else (
@@ -94,7 +99,7 @@ def build_hero_analysis_embed(analysis: HeroAnalysis) -> discord.Embed:
         name=field_name("Recorded performance"),
         value=(
             f"**{stats.wins:,}W–{stats.losses:,}L** · {stats.matches:,} hero games\n"
-            f"Estimated pick rate **{(stats.pick_rate or 0):.1%}** · aggregate KDA **{(stats.kda or 0):.2f}**"
+            f"Estimated pick rate **{(stats.pick_rate or 0):.1%}** · aggregate KDA **{kda}**"
         ),
         inline=False,
     )

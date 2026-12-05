@@ -13,6 +13,7 @@ from ..features.item_questions import (
     InterpretedAnalyticsQuestion,
     QuestionInterpreterUnavailableError,
 )
+from ..features.stat_queries import Metric, Operation, StatQuery
 
 
 LOGGER = logging.getLogger(__name__)
@@ -73,6 +74,36 @@ do not ask for a mode when ranked is the default, and do not ask for a metric wh
 strength words imply win_rate, pick_rate, and sample_size. Clarify only if a required subject
 is missing or two interpretations would cause materially different API calls."""
 
+_QUERY_INSTRUCTIONS = """
+Use intent=query for custom current-patch character-stat analyses that combine operations.
+Set subject_type=character and put names in stat_query.subjects (up to 8); keep compound
+names like Mo & Krill together. Use stat_query=null for the ordinary intents.
+Choose an ordered list of operations. rank_by_metric ranks each metric separately.
+filter_subjects before ranking compares only those names; after ranking keeps roster ranks.
+Optionally put group_by_character or group_by_metric immediately before take. take is last
+and uses result_limit per group, or overall without grouping. Set sort_direction=high for
+highest and low for lowest; use win_rate as the unused sort_by field.
+An empty include_metrics list means all supported metrics. Exclude any explicitly omitted
+metrics with exclude_metrics. Metrics are win_rate, pick_rate, kda, damage, kills, assists;
+damage, kills and assists are per game. Leave minimum_games null unless requested.
+For 'what stat makes Infernus, Haze, and Mo and Krill look OP?', rank_by_metric,
+filter_subjects, group_by_character, take; result_limit=1, sort_direction=high.
+For 'top 2 champs for kills and assists', rank_by_metric, group_by_metric, take;
+include_metrics=[kills, assists], result_limit=2. For 'between Haze and Paige, top two
+stats on either of them except win rate', filter_subjects, rank_by_metric, take;
+exclude_metrics=[win_rate], result_limit=2. Leave primary_subject and comparison_subject null.
+"""
+
+
+class _StructuredStatQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operations: list[Operation]
+    subjects: list[str]
+    include_metrics: list[Metric]
+    exclude_metrics: list[Metric]
+    minimum_games: int | None
+
 
 class _StructuredAnalyticsQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -81,13 +112,13 @@ class _StructuredAnalyticsQuestion(BaseModel):
         description="The game stated by Expected game; preserve it unless clearly contradicted."
     )
     intent: Literal[
-        "analyze", "compare", "rank", "recommend", "matchup", "synergy", "unknown"
+        "analyze", "compare", "rank", "recommend", "matchup", "synergy", "query", "unknown"
     ] = Field(description="The API analysis category requested by the user.")
     subject_type: Literal["item", "character", "unknown"] = Field(
         description="Character means a League champion or Deadlock hero."
     )
     primary_subject: str | None = Field(
-        description="Canonical item, champion, or hero name; null only for rank/recommend."
+        description="Canonical item, champion, or hero name; null for composable stats queries."
     )
     comparison_subject: str | None
     character_context: str | None
@@ -117,6 +148,7 @@ class _StructuredAnalyticsQuestion(BaseModel):
         description="One concise missing-detail question when clarification is truly required."
     )
     confidence: Literal["low", "medium", "high"]
+    stat_query: _StructuredStatQuery | None = None
 
 
 class _ResponsesAPI(Protocol):
@@ -194,6 +226,12 @@ class OpenAIQuestionInterpreter:
             })
         payload = parsed.model_dump()
         payload["metrics"] = tuple(payload["metrics"])
+        if parsed.stat_query is not None:
+            query = parsed.stat_query
+            payload["stat_query"] = StatQuery(
+                tuple(query.operations), tuple(query.subjects), tuple(query.include_metrics),
+                tuple(query.exclude_metrics), query.minimum_games,
+            )
         result = InterpretedAnalyticsQuestion(**payload)
         LOGGER.info(
             "OpenAI interpreted %s question as %s/%s using %s",
@@ -214,7 +252,7 @@ class OpenAIQuestionInterpreter:
         game: str,
         repair: bool = False,
     ) -> _StructuredAnalyticsQuestion | None:
-        instructions = _INSTRUCTIONS + _DOMAIN_CONTEXT
+        instructions = _INSTRUCTIONS + _DOMAIN_CONTEXT + _QUERY_INSTRUCTIONS
         if repair:
             instructions += _REPAIR_INSTRUCTIONS
         response = await self._client.responses.parse(

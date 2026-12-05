@@ -211,10 +211,10 @@ class DeadlockClient:
                 losses=int(losses),
                 matches=int(matches),
                 bucket_matches_since_first_day=int(bucket_matches),
-                total_kills=_optional_int(raw.get("total_kills")) or 0,
-                total_deaths=_optional_int(raw.get("total_deaths")) or 0,
-                total_assists=_optional_int(raw.get("total_assists")) or 0,
-                total_player_damage=_optional_int(raw.get("total_player_damage")) or 0,
+                total_kills=_optional_int(raw.get("total_kills")),
+                total_deaths=_optional_int(raw.get("total_deaths")),
+                total_assists=_optional_int(raw.get("total_assists")),
+                total_player_damage=_optional_int(raw.get("total_player_damage")),
             ))
         return tuple(results)
 

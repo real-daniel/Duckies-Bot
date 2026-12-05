@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from .stat_queries import StatQuery
+
 
 @dataclass(frozen=True, slots=True)
 class InterpretedAnalyticsQuestion:
@@ -30,6 +32,7 @@ class InterpretedAnalyticsQuestion:
     needs_clarification: bool
     clarification: str | None
     confidence: str
+    stat_query: StatQuery | None = None
 
 
 class AnalyticsQuestionInterpreter(Protocol):
@@ -60,14 +63,14 @@ def validate_analytics_question(
     if interpreted.game not in {expected_game, "unknown"}:
         raise ValueError(f"That looks like a {interpreted.game.title()} question.")
     if interpreted.intent not in {
-        "analyze", "compare", "rank", "recommend", "matchup", "synergy"
+        "analyze", "compare", "rank", "recommend", "matchup", "synergy", "query"
     }:
         raise ValueError(
             "Ask me to analyze, compare, rank, or recommend champions, heroes, or items."
         )
     if interpreted.subject_type not in {"item", "character"}:
         raise ValueError("Ask about a champion, hero, or item that has recorded statistics.")
-    if not interpreted.primary_subject and interpreted.intent not in {"rank", "recommend"}:
+    if not interpreted.primary_subject and interpreted.intent not in {"rank", "recommend", "query"}:
         raise ValueError("I could not identify what you want analyzed.")
     if interpreted.intent == "compare" and not interpreted.comparison_subject:
         raise ValueError("Name both subjects you want compared.")
@@ -94,6 +97,18 @@ def validate_analytics_question(
     if interpreted.intent == "recommend" and interpreted.subject_type == "item" \
             and not interpreted.character_context:
         raise ValueError("Include the champion or hero you want item recommendations for.")
+    if interpreted.intent == "query":
+        if interpreted.subject_type != "character" or interpreted.stat_query is None:
+            raise ValueError("Dynamic stats queries need heroes or champions and a valid plan.")
+        if interpreted.lane_scope != "any" or (expected_game == "deadlock" and interpreted.role != "any"):
+            raise ValueError("That lane or role filter is unavailable for this stats query.")
+        endpoints = {
+            "all": (False, False), "exact": (True, False),
+            "and_above": (True, False), "range": (True, True),
+        }
+        if (bool(interpreted.minimum_rank), bool(interpreted.maximum_rank)) != endpoints[interpreted.rank_scope]:
+            raise ValueError("I couldn't resolve the requested rank bounds.")
+        interpreted.stat_query.validate()
     return interpreted
 
 

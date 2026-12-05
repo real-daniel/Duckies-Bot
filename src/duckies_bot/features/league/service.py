@@ -11,12 +11,14 @@ from statistics import median
 
 from ...providers.riot import RiotAPIError, RiotClient
 from ..item_questions import (
+    InterpretedAnalyticsQuestion,
     ItemQuestionInterpreter,
     QuestionInterpreterUnavailableError,
     canonical_item_question,
     canonical_rank_question,
     validate_analytics_question,
 )
+from ..stat_queries import CharacterMetrics, StatQueryResult, execute_stat_query
 from .analytics import (
     LeagueItemQuestion,
     aggregate_item_position_stats,
@@ -38,6 +40,7 @@ from .models import (
     LeagueMatch,
     LeagueMatchTimeline,
     LeaguePlayerLookup,
+    MatchParticipant,
     LeagueRankedInsight,
     LeagueRankedInsightsAnalysis,
     SummonerProfile,
@@ -120,7 +123,7 @@ class LeagueService:
         self,
         question: str,
         platform: str,
-    ) -> LeagueItemAnalysis | LeagueChampionAnalysis | LeagueRankedInsightsAnalysis:
+    ) -> LeagueItemAnalysis | LeagueChampionAnalysis | LeagueRankedInsightsAnalysis | StatQueryResult:
         """Interpret and route a flexible current-patch analytics question."""
         if self.question_interpreter is None:
             return await self._answer_item_question(question, platform)
@@ -139,6 +142,8 @@ class LeagueService:
         )
         if interpretation.match_mode != "ranked":
             raise ValueError("League aggregate analysis currently supports ranked matches only.")
+        if interpretation.intent == "query":
+            return await self._answer_stat_query(interpretation, platform)
         if interpretation.intent == "rank":
             return await self._answer_meta_ranking(interpretation, platform)
         if interpretation.intent == "recommend":
@@ -384,6 +389,57 @@ class LeagueService:
             verdict=verdict,
             comparison_champion=comparison,
             comparison_stats=comparison_stats,
+        )
+
+    async def _answer_stat_query(
+        self, interpretation: InterpretedAnalyticsQuestion, platform: str
+    ) -> StatQueryResult:
+        query = interpretation.stat_query
+        assert query is not None
+        for endpoint in (interpretation.minimum_rank, interpretation.maximum_rank):
+            if endpoint and parse_rank_filter(endpoint).rank_label == "Emerald (default)":
+                raise ValueError("I couldn't find that League rank.")
+        version, _, champions, ranks, matches, participants = await self._analytics_sample(
+            interpretation, platform
+        )
+        catalog = {
+            alias.casefold(): champion.name
+            for champion in champions for alias in (champion.key, champion.name)
+        }
+        grouped: dict[str, list[MatchParticipant]] = defaultdict(list)
+        for player in participants:
+            if name := catalog.get(player.champion_name.casefold()):
+                grouped[name].append(player)
+        roster = (
+            CharacterMetrics(name, len(players), {
+                "win_rate": sum(player.win for player in players) / len(players),
+                "pick_rate": len(players) / len(matches),
+                "kda": (
+                    sum(player.kills + player.assists for player in players)
+                    / max(1, sum(player.deaths for player in players))
+                ),
+                "damage": sum(player.total_damage_to_champions for player in players) / len(players),
+                "kills": sum(player.kills for player in players) / len(players),
+                "assists": sum(player.assists for player in players) / len(players),
+            })
+            for name, players in grouped.items()
+        )
+
+        def resolve(subject: str) -> str | None:
+            champion = resolve_champion(subject, champions)
+            return champion.name if champion else None
+
+        role = f" · {interpretation.role}" if interpretation.role != "any" else ""
+        return execute_stat_query(
+            query, roster, resolve,
+            limit=interpretation.result_limit,
+            direction=interpretation.sort_direction,
+            minimum_games=5,
+            scope=(
+                f"{ranks.rank_label}{role} · {platform.upper()} · patch {version} · "
+                f"{len(matches)} matches in the bounded Ranked Solo/Duo sample"
+            ),
+            source="Riot Games API",
         )
 
     async def _analytics_sample(self, interpretation, platform: str):

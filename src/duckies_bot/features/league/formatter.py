@@ -8,6 +8,8 @@ from collections.abc import Mapping
 import discord
 
 from ...presentation import field_name, finish_embed, make_embed
+from ..stat_queries import StatQueryResult
+from ..stat_query_formatter import build_stat_query_embed
 from .models import (
     LeagueChampionAnalysis,
     LeagueRankedInsightsAnalysis,
@@ -20,8 +22,10 @@ from .models import (
 
 
 def build_analysis_embed(
-    analysis: LeagueItemAnalysis | LeagueChampionAnalysis | LeagueRankedInsightsAnalysis,
+    analysis: LeagueItemAnalysis | LeagueChampionAnalysis | LeagueRankedInsightsAnalysis | StatQueryResult,
 ) -> discord.Embed:
+    if isinstance(analysis, StatQueryResult):
+        return build_stat_query_embed(analysis)
     if isinstance(analysis, LeagueRankedInsightsAnalysis):
         return build_ranked_insights_embed(analysis)
     if isinstance(analysis, LeagueChampionAnalysis):
