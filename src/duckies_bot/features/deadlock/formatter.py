@@ -9,14 +9,17 @@ import discord
 
 from ..accounts.steam import STEAM_ID64_OFFSET
 from ..stat_queries import StatQueryResult
-from ..stat_query_formatter import build_stat_query_embed
+from ..stat_query_formatter import build_stat_query_embed, format_ask_record
 from .models import (
     HeroAnalysis,
+    HeroStats,
     RankedInsightsAnalysis,
     ItemAnalysis,
+    ItemStats,
     LiveMatchSnapshot,
     LivePlayer,
     MatchScout,
+    PatchSummary,
     PlayerLookup,
     ScoutedPlayer,
     SteamProfile,
@@ -37,189 +40,93 @@ def build_analysis_embed(
 
 
 def build_ranked_insights_embed(analysis: RankedInsightsAnalysis) -> discord.Embed:
-    subject = f" for {analysis.subject_name}" if analysis.subject_name else ""
-    embed = make_embed(
-        f"{analysis.category}{subject}",
-        f"**{analysis.rank_label}** · current patch\n{analysis.description}",
-        tone="info",
-        url=analysis.patch.link,
-    )
+    subject = f" · {analysis.subject_name}" if analysis.subject_name else ""
+    observation = "purchases" if analysis.category == "Item recommendations" else "games"
+    lines = [f"{analysis.rank_label} · {analysis.description}", ""]
     for index, entry in enumerate(analysis.entries, 1):
-        rate = entry.win_rate
-        details = f"**{entry.wins:,}W–{entry.matches - entry.wins:,}L** · {entry.matches:,} observations"
-        if rate is not None:
-            details += f" · **{rate:.1%} WR**"
+        details = format_ask_record(
+            entry.wins, entry.matches - entry.wins, entry.matches, entry.win_rate, observation
+        )
         if entry.pick_rate is not None:
-            details += f" · **{entry.pick_rate:.1%} usage**"
-        embed.add_field(
-            name=field_name(f"{index}. {entry.name}"),
-            value=details,
-            inline=False,
-        )
+            details += f" · {entry.pick_rate:.1%} usage"
+        lines.append(f"{index}. **{entry.name}** · {details}")
     if not analysis.entries:
-        embed.add_field(
-            name=field_name("No qualifying results"),
-            value="The current filter did not have enough recorded observations.",
-            inline=False,
-        )
-    finish_embed(
-        embed,
-        "Deadlock analytics",
-        source="Deadlock API",
-        context=(
-            f"{analysis.patch.title} · since "
-            f"{datetime.fromtimestamp(analysis.patch.published_at, UTC):%Y-%m-%d}"
-        ),
-    )
-    return embed
+        lines.append("No qualifying results.")
+    return _deadlock_ask_embed(f"{analysis.category}{subject}", "\n".join(lines), analysis.patch)
 
 
 def build_hero_analysis_embed(analysis: HeroAnalysis) -> discord.Embed:
-    stats = analysis.stats
-    kda = f"{stats.kda:.2f}" if stats.kda is not None else "Unavailable"
-    win_rate = stats.win_rate or 0.0
-    delta = analysis.win_rate_delta
-    tone = "success" if delta is not None and delta >= 0.03 else (
-        "danger" if delta is not None and delta <= -0.03 else "info"
+    hero = analysis.hero
+    comparison = analysis.comparison_hero
+    title = f"{hero.name} vs {comparison.name}" if comparison else hero.name
+    embed = _deadlock_ask_embed(
+        title, _ask_scope(analysis.rank_label, analysis.match_mode), analysis.patch, hero.icon_url
     )
-    comparison = (
-        f" compared with **{analysis.comparison_hero.name}**"
-        if analysis.comparison_hero else ""
-    )
-    embed = make_embed(
-        f"{analysis.hero.name} — {analysis.verdict}",
-        (
-            f"In **{analysis.rank_label}** matches on the current patch, "
-            f"**{analysis.hero.name}** won **{win_rate:.1%}** of recorded games{comparison}."
-        ),
-        tone=tone,
-        url=analysis.patch.link,
-    )
-    embed.add_field(
-        name=field_name("Recorded performance"),
-        value=(
-            f"**{stats.wins:,}W–{stats.losses:,}L** · {stats.matches:,} hero games\n"
-            f"Estimated pick rate **{(stats.pick_rate or 0):.1%}** · aggregate KDA **{kda}**"
-        ),
-        inline=False,
-    )
-    baseline = (
-        analysis.comparison_stats.win_rate
-        if analysis.comparison_stats else analysis.field_win_rate
-    )
-    if baseline is not None and delta is not None:
-        label = analysis.comparison_hero.name if analysis.comparison_hero else "hero median"
-        embed.add_field(
-            name=field_name("Comparison"),
-            value=(
-                f"{label}: **{baseline:.1%}** win rate. {analysis.hero.name} is "
-                f"**{abs(delta):.1%} {'above' if delta >= 0 else 'below'}** that baseline."
-            ),
-            inline=False,
-        )
-    embed.add_field(
-        name=field_name("How to read this"),
-        value="These are aggregate match results. They describe correlation for this rank filter, not individual player skill.",
-        inline=False,
-    )
-    if analysis.hero.icon_url:
-        embed.set_thumbnail(url=analysis.hero.icon_url)
-    finish_embed(
-        embed,
-        "Deadlock hero analysis",
-        source="Deadlock API",
-        context=(
-            f"{analysis.patch.title} · since "
-            f"{datetime.fromtimestamp(analysis.patch.published_at, UTC):%Y-%m-%d}"
-        ),
-    )
+    embed.add_field(name=hero.name, value=_hero_stat_line(analysis.stats), inline=False)
+    if comparison and analysis.comparison_stats:
+        embed.add_field(name=comparison.name, value=_hero_stat_line(analysis.comparison_stats), inline=False)
+    elif analysis.field_win_rate is not None:
+        embed.add_field(name="Hero median", value=f"{analysis.field_win_rate:.1%} WR", inline=False)
     return embed
 
 
-def build_item_analysis_embed(analysis: ItemAnalysis) -> discord.Embed:
-    stats = analysis.stats
-    win_rate = stats.win_rate or 0.0
-    delta = analysis.win_rate_delta
-    tone = "info"
-    if "Strong" in analysis.verdict or "Above" in analysis.verdict:
-        tone = "success"
-    elif "Weak" in analysis.verdict or "Below" in analysis.verdict:
-        tone = "danger"
-    elif "little" in analysis.verdict or "small" in analysis.verdict:
-        tone = "warning"
+def _hero_stat_line(stats: HeroStats) -> str:
+    details = [format_ask_record(stats.wins, stats.losses, stats.matches, stats.win_rate, "games")]
+    if stats.pick_rate is not None:
+        details.append(f"{stats.pick_rate:.1%} estimated pick rate")
+    if stats.kda is not None:
+        details.append(f"{stats.kda:.2f} KDA")
+    return " · ".join(details)
 
-    subject = (
-        f"{analysis.item.name} on {analysis.hero.name}"
-        if analysis.hero
-        else analysis.item.name
-    )
-    comparison = (
-        f" compared with **{analysis.comparison_item.name}**"
-        if analysis.comparison_item else ""
-    )
-    embed = make_embed(
-        f"{analysis.item.name} — {analysis.verdict}",
-        (
-            f"In **{analysis.rank_label}** ranked matches on the current patch, "
-            f"**{subject}** has won **{win_rate:.1%}** of recorded purchases{comparison}."
-        ),
-        tone=tone,
-        url=analysis.patch.link,
+
+def build_item_analysis_embed(analysis: ItemAnalysis) -> discord.Embed:
+    item = analysis.item
+    stats = analysis.stats
+    comparison = analysis.comparison_item
+    title = f"{item.name} vs {comparison.name}" if comparison else item.name
+    if analysis.hero:
+        title += f" on {analysis.hero.name}"
+    embed = _deadlock_ask_embed(
+        title, _ask_scope(analysis.rank_label, analysis.match_mode), analysis.patch, item.icon_url
     )
     embed.add_field(
-        name=field_name("Recorded performance"),
+        name=item.name,
         value=(
-            f"**{stats.wins:,}W–{stats.losses:,}L** · {stats.matches:,} purchases\n"
-            f"95% confidence interval **{analysis.confidence_low:.1%}–"
-            f"{analysis.confidence_high:.1%}**\n"
-            f"Average purchase time **{_duration_from_float(stats.average_buy_time_seconds)}**"
+            f"{_item_stat_line(stats)}\n"
+            f"95% CI {analysis.confidence_low:.1%}–{analysis.confidence_high:.1%}"
         ),
         inline=False,
     )
-    if analysis.peer_win_rate is not None and delta is not None:
-        direction = "above" if delta >= 0 else "below"
-        baseline_label = (
-            f"{analysis.comparison_item.name}'s win rate is "
-            if analysis.comparison_item
-            else f"The median for similar {analysis.item.slot_type or 'shop'} items is "
-        )
-        comparison_scope = (
-            "that item."
-            if analysis.comparison_item
-            else f"that baseline across {analysis.peer_count} comparable items."
-        )
+    if comparison and analysis.comparison_stats:
+        embed.add_field(name=comparison.name, value=_item_stat_line(analysis.comparison_stats), inline=False)
+    elif analysis.peer_win_rate is not None:
         embed.add_field(
-            name=field_name(
-                f"Compared with {analysis.comparison_item.name}"
-                if analysis.comparison_item else "Comparable items"
-            ),
-            value=(
-                baseline_label
-                +
-                f"**{analysis.peer_win_rate:.1%}**. This item is "
-                f"**{abs(delta):.1%} {direction}** {comparison_scope}"
-            ),
+            name="Comparable items",
+            value=f"{analysis.peer_win_rate:.1%} median WR · {analysis.peer_count:,} in cohort",
             inline=False,
         )
-    embed.add_field(
-        name=field_name("How to read this"),
-        value=(
-            "This is correlation, not proof that buying the item causes wins. "
-            "Costly late-game items can look stronger because losing teams may never finish them."
-        ),
-        inline=False,
-    )
-    if analysis.item.icon_url:
-        embed.set_thumbnail(url=analysis.item.icon_url)
-    finish_embed(
-        embed,
-        "Deadlock item analysis",
-        source="Deadlock API",
-        context=(
-            f"{analysis.patch.title} · since "
-            f"{datetime.fromtimestamp(analysis.patch.published_at, UTC):%Y-%m-%d}"
-        ),
-    )
+    if analysis.win_rate_delta is not None:
+        embed.add_field(name="WR difference", value=f"{analysis.win_rate_delta * 100:+.1f} pp")
+    return embed
+
+
+def _item_stat_line(stats: ItemStats) -> str:
+    record = format_ask_record(stats.wins, stats.losses, stats.matches, stats.win_rate, "purchases")
+    return f"{record} · Avg. buy {_duration_from_float(stats.average_buy_time_seconds)}"
+
+
+def _ask_scope(rank: str, match_mode: str) -> str:
+    return f"{rank} · {match_mode.replace(',', ' + ')}"
+
+
+def _deadlock_ask_embed(
+    title: str, description: str, patch: PatchSummary, icon_url: str | None = None
+) -> discord.Embed:
+    embed = make_embed(title, description, url=patch.link)
+    if icon_url:
+        embed.set_thumbnail(url=icon_url)
+    since = datetime.fromtimestamp(patch.published_at, UTC)
+    embed.set_footer(text=f"Deadlock API · {patch.title} · {since:%Y-%m-%d}")
     return embed
 
 

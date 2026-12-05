@@ -9,9 +9,10 @@ import discord
 
 from ...presentation import field_name, finish_embed, make_embed
 from ..stat_queries import StatQueryResult
-from ..stat_query_formatter import build_stat_query_embed
+from ..stat_query_formatter import build_stat_query_embed, format_ask_record
 from .models import (
     LeagueChampionAnalysis,
+    LeagueChampionStats,
     LeagueRankedInsightsAnalysis,
     LeagueItemAnalysis,
     LeagueMatch,
@@ -36,192 +37,110 @@ def build_analysis_embed(
 def build_ranked_insights_embed(
     analysis: LeagueRankedInsightsAnalysis,
 ) -> discord.Embed:
-    subject = f" for {analysis.subject_name}" if analysis.subject_name else ""
-    embed = make_embed(
-        f"{analysis.category}{subject}",
-        (
-            f"**{analysis.rank_label}** ranked sample from **{analysis.platform}**\n"
-            f"{analysis.description}"
-        ),
-        tone="info",
+    subject = f" · {analysis.subject_name}" if analysis.subject_name else ""
+    scope = _ask_scope(
+        analysis.rank_label, analysis.platform, analysis.games_scanned, analysis.players_scanned
     )
+    lines = [scope]
+    if analysis.description:
+        lines.append(analysis.description)
+    lines.append("")
     for index, entry in enumerate(analysis.entries, 1):
-        rate = entry.win_rate
-        details = f"**{entry.wins:,}W–{entry.matches - entry.wins:,}L** · {entry.matches:,} observations"
-        if rate is not None:
-            details += f" · **{rate:.1%} WR**"
+        details = format_ask_record(
+            entry.wins, entry.matches - entry.wins, entry.matches, entry.win_rate, "observations"
+        )
         if entry.pick_rate is not None:
-            details += f" · **{entry.pick_rate:.1%} share**"
-        embed.add_field(
-            name=field_name(f"{index}. {entry.name}"),
-            value=details,
-            inline=False,
-        )
+            details += f" · {entry.pick_rate:.1%} share"
+        lines.append(f"{index}. **{entry.name}** · {details}")
     if not analysis.entries:
-        embed.add_field(
-            name=field_name("No qualifying results"),
-            value="The bounded sample did not have enough observations for that filter.",
-            inline=False,
-        )
-    embed.add_field(
-        name=field_name("Sample size"),
-        value=(
-            f"Scanned **{analysis.games_scanned:,} matches** and "
-            f"**{analysis.players_scanned:,} relevant player records**."
-        ),
-        inline=False,
-    )
-    finish_embed(
-        embed,
-        "League analytics",
-        source="Riot Games API",
-        context=f"Bounded Ranked Solo/Duo sample · patch {analysis.data_dragon_version}",
-    )
-    return embed
+        lines.append("No qualifying results.")
+    return _league_ask_embed(f"{analysis.category}{subject}", "\n".join(lines), analysis.data_dragon_version)
 
 
 def build_champion_analysis_embed(analysis: LeagueChampionAnalysis) -> discord.Embed:
+    champion = analysis.champion
+    comparison = analysis.comparison_champion
     stats = analysis.stats
-    win_rate = stats.win_rate or 0.0
-    delta = analysis.win_rate_delta
-    tone = "success" if delta is not None and delta >= 0.03 else (
-        "danger" if delta is not None and delta <= -0.03 else "info"
+    title = f"{champion.name} vs {comparison.name}" if comparison else champion.name
+    embed = _league_ask_embed(
+        title,
+        _ask_scope(analysis.rank_label, analysis.platform, stats.games_scanned, stats.players_scanned),
+        analysis.data_dragon_version,
+        champion.icon_url,
     )
-    comparison = (
-        f" compared with **{analysis.comparison_champion.name}**"
-        if analysis.comparison_champion else ""
-    )
-    embed = make_embed(
-        f"{analysis.champion.name} — {analysis.verdict}",
-        (
-            f"In a **{analysis.rank_label}** current-patch ranked sample from "
-            f"**{analysis.platform}**, **{analysis.champion.name}** won "
-            f"**{win_rate:.1%}** of recorded games{comparison}."
-        ),
-        tone=tone,
-    )
-    embed.add_field(
-        name=field_name("Sampled performance"),
-        value=(
-            f"**{stats.wins:,}W–{stats.losses:,}L** · {stats.matches:,} champion games\n"
-            f"Player share **{(stats.player_share or 0):.1%}** · aggregate KDA **{(stats.kda or 0):.2f}**\n"
-            f"Scanned **{stats.games_scanned:,} matches** and **{stats.players_scanned:,} players**"
-        ),
-        inline=False,
-    )
-    baseline = (
-        analysis.comparison_stats.win_rate
-        if analysis.comparison_stats else analysis.field_win_rate
-    )
-    if baseline is not None and delta is not None:
-        label = analysis.comparison_champion.name if analysis.comparison_champion else "sampled champion median"
+    embed.add_field(name=champion.name, value=_champion_stat_line(stats), inline=False)
+    if comparison and analysis.comparison_stats:
         embed.add_field(
-            name=field_name("Comparison"),
-            value=(
-                f"{label}: **{baseline:.1%}** win rate. "
-                f"{analysis.champion.name} is **{abs(delta):.1%} "
-                f"{'above' if delta >= 0 else 'below'}** that baseline."
-            ),
-            inline=False,
+            name=comparison.name, value=_champion_stat_line(analysis.comparison_stats), inline=False
         )
-    embed.add_field(
-        name=field_name("Important limitation"),
-        value="This is a bounded Riot ladder sample, not a census. Small champion samples can move sharply.",
-        inline=False,
-    )
-    if analysis.champion.icon_url:
-        embed.set_thumbnail(url=analysis.champion.icon_url)
-    finish_embed(
-        embed,
-        "League champion analysis",
-        source="Riot Games API",
-        context=f"Ranked Solo/Duo sample · patch {analysis.data_dragon_version}",
-    )
+    elif analysis.field_win_rate is not None:
+        embed.add_field(name="Champion median", value=f"{analysis.field_win_rate:.1%} WR", inline=False)
     return embed
 
 
+def _champion_stat_line(stats: LeagueChampionStats) -> str:
+    details = [format_ask_record(stats.wins, stats.losses, stats.matches, stats.win_rate, "games")]
+    if stats.player_share is not None:
+        details.append(f"{stats.player_share:.1%} player share")
+    if stats.kda is not None:
+        details.append(f"{stats.kda:.2f} KDA")
+    return " · ".join(details)
+
+
 def build_item_analysis_embed(analysis: LeagueItemAnalysis) -> discord.Embed:
+    item = analysis.item
     stats = analysis.stats
-    win_rate = stats.win_rate or 0.0
-    delta = analysis.win_rate_delta
-    tone = "info"
-    if "Strong" in analysis.verdict or "Above" in analysis.verdict:
-        tone = "success"
-    elif "Weak" in analysis.verdict or "Below" in analysis.verdict:
-        tone = "danger"
-    elif "little" in analysis.verdict or "small" in analysis.verdict:
-        tone = "warning"
-    champion_text = f" on **{analysis.champion.name}**" if analysis.champion else ""
-    position_text = (
-        f" as the **{_ordinal(analysis.item_position)} completed core item**"
-        if analysis.item_position else ""
+    comparison = analysis.comparison_item
+    title = f"{item.name} vs {comparison.name}" if comparison else item.name
+    if analysis.champion:
+        title += f" on {analysis.champion.name}"
+    scope = _ask_scope(
+        analysis.rank_label, analysis.platform, analysis.games_scanned, analysis.players_scanned
     )
-    comparison_text = (
-        f", compared with **{analysis.comparison_item.name}**"
-        if analysis.comparison_item else ""
-    )
-    embed = make_embed(
-        f"{analysis.item.name} — {analysis.verdict}",
-        (
-            f"In a **{analysis.rank_label}** ranked sample from **{analysis.platform}**, "
-            f"**{analysis.item.name}**{position_text}{champion_text} won "
-            f"**{win_rate:.1%}** of games{comparison_text}."
-        ),
-        tone=tone,
+    if analysis.item_position:
+        scope += f"\n{_ordinal(analysis.item_position)} completed core item"
+    embed = _league_ask_embed(title, scope, analysis.data_dragon_version, item.icon_url)
+    record = format_ask_record(
+        stats.wins, stats.losses, stats.matches, stats.win_rate, "item observations"
     )
     embed.add_field(
-        name=field_name("Observed performance"),
+        name=item.name,
         value=(
-            f"**{stats.wins:,}W–{stats.losses:,}L** · {stats.matches:,} item observations\n"
-            f"95% confidence interval **{analysis.confidence_low:.1%}–"
-            f"{analysis.confidence_high:.1%}**\n"
-            f"Scanned **{analysis.games_scanned:,} games** and "
-            f"**{analysis.players_scanned:,} player builds**"
+            f"{record}\n"
+            f"95% CI {analysis.confidence_low:.1%}–{analysis.confidence_high:.1%}"
         ),
         inline=False,
     )
-    if analysis.peer_win_rate is not None and delta is not None:
-        direction = "above" if delta >= 0 else "below"
-        baseline_label = (
-            f"{analysis.comparison_item.name}'s win rate in the same slot is "
-            if analysis.comparison_item
-            else "The median for similarly priced items sharing its tags is "
-        )
-        comparison_scope = (
-            "that item."
-            if analysis.comparison_item
-            else f"that sampled baseline across {analysis.peer_count} items."
-        )
+    if comparison and (other := analysis.comparison_stats):
         embed.add_field(
-            name=field_name(
-                f"Compared with {analysis.comparison_item.name}"
-                if analysis.comparison_item else "Comparable items"
-            ),
-            value=(
-                baseline_label
-                +
-                f"**{analysis.peer_win_rate:.1%}**. This item is "
-                f"**{abs(delta):.1%} {direction}** {comparison_scope}"
+            name=comparison.name,
+            value=format_ask_record(
+                other.wins, other.losses, other.matches, other.win_rate, "item observations"
             ),
             inline=False,
         )
-    embed.add_field(
-        name=field_name("Important limitation"),
-        value=(
-            "This is a bounded Riot match sample, not a census of the ladder. Item-order "
-            "win rates have survivorship and game-length bias, so this is correlation—not "
-            "proof that buying the item causes wins."
-        ),
-        inline=False,
-    )
-    if analysis.item.icon_url:
-        embed.set_thumbnail(url=analysis.item.icon_url)
-    finish_embed(
-        embed,
-        "League item analysis",
-        source="Riot Games API",
-        context=f"Ranked Solo/Duo sample · patch {analysis.data_dragon_version}",
-    )
+    elif analysis.peer_win_rate is not None:
+        embed.add_field(
+            name="Comparable items",
+            value=f"{analysis.peer_win_rate:.1%} median WR · {analysis.peer_count:,} in cohort",
+            inline=False,
+        )
+    if analysis.win_rate_delta is not None:
+        embed.add_field(name="WR difference", value=f"{analysis.win_rate_delta * 100:+.1f} pp")
+    return embed
+
+
+def _ask_scope(rank: str, platform: str, games: int, players: int) -> str:
+    return f"{rank} · {platform} · Ranked Solo/Duo sample\n{games:,} matches · {players:,} player records"
+
+
+def _league_ask_embed(
+    title: str, description: str, patch: str, icon_url: str | None = None
+) -> discord.Embed:
+    embed = make_embed(title, description)
+    if icon_url:
+        embed.set_thumbnail(url=icon_url)
+    embed.set_footer(text=f"Riot Games API · Patch {patch}")
     return embed
 
 

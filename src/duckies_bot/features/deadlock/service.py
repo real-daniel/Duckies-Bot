@@ -279,6 +279,7 @@ class DeadlockService:
             hero=parsed.hero,
             comparison_item=parsed.comparison_item,
             comparison_stats=comparison_stats,
+            match_mode=api_match_mode,
         )
 
     async def _answer_hero_question(self, interpretation) -> HeroAnalysis:
@@ -344,6 +345,7 @@ class DeadlockService:
             verdict=verdict,
             comparison_hero=comparison_hero,
             comparison_stats=comparison_stats,
+            match_mode=match_mode,
         )
 
     async def _answer_stat_query(
@@ -441,7 +443,7 @@ class DeadlockService:
             rank_label=rank_filter.rank_label,
             minimum_badge=rank_filter.minimum_badge,
             maximum_badge=rank_filter.maximum_badge,
-            description="Current-patch heroes ranked from aggregate match results.",
+            description=match_mode.replace(",", " + "),
         )
 
     async def _answer_item_recommendations(self, interpretation) -> RankedInsightsAnalysis:
@@ -496,10 +498,7 @@ class DeadlockService:
             rank_label=rank_filter.rank_label,
             minimum_badge=rank_filter.minimum_badge,
             maximum_badge=rank_filter.maximum_badge,
-            description=(
-                "Hero-filtered purchases ranked by observed results; expensive late-game "
-                "items have survivorship bias."
-            ),
+            description=match_mode.replace(",", " + "),
         )
 
     async def _answer_hero_relationship(self, interpretation) -> RankedInsightsAnalysis:
@@ -585,11 +584,11 @@ class DeadlockService:
             rank_label=rank_filter.rank_label,
             minimum_badge=rank_filter.minimum_badge,
             maximum_badge=rank_filter.maximum_badge,
-            description=(
-                "Lowest subject win rates appear first for counters."
-                if interpretation.intent == "matchup" and comparison is None
-                else "Pair results from matches where both heroes appeared."
-            ),
+            description=" · ".join(filter(None, (
+                match_mode.replace(",", " + "),
+                "Same lane" if interpretation.lane_scope == "same_lane" else "",
+                f"{hero.name} WR" if interpretation.intent == "matchup" else "Pair WR",
+            ))),
         )
 
     async def player_lookup(

@@ -510,7 +510,7 @@ class LeagueService:
             platform=platform.upper(),
             games_scanned=len(matches),
             players_scanned=len(participants),
-            description="Champions ranked within Duckies' bounded Riot match sample.",
+            description=interpretation.role.title() if interpretation.role != "any" else "",
         )
 
     async def _answer_item_recommendations(
@@ -589,10 +589,10 @@ class LeagueService:
             platform=platform.upper(),
             games_scanned=len(matches),
             players_scanned=len(observations),
-            description=(
-                "Observed core-item results in the sampled builds; later items have "
-                "survivorship and game-length bias."
-            ),
+            description=" · ".join(filter(None, (
+                interpretation.role.title() if interpretation.role != "any" else "",
+                f"Core item #{interpretation.item_position}" if interpretation.item_position else "",
+            ))),
         )
 
     async def _answer_champion_relationship(
@@ -683,11 +683,11 @@ class LeagueService:
             platform=platform.upper(),
             games_scanned=len(matches),
             players_scanned=len(participants),
-            description=(
-                "Lowest subject win rates appear first for counters."
-                if interpretation.intent == "matchup" and comparison is None
-                else "Pair results from the bounded sampled matches."
-            ),
+            description=" · ".join(filter(None, (
+                interpretation.role.title() if interpretation.role != "any" else "",
+                "Same lane" if interpretation.lane_scope == "same_lane" else "",
+                f"{champion.name} WR" if interpretation.intent == "matchup" else "Pair WR",
+            ))),
         )
 
     async def player_lookup(

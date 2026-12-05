@@ -806,9 +806,22 @@ class LeagueFeatureTests(unittest.IsolatedAsyncioTestCase):
         embed = build_item_analysis_embed(analysis)
 
         self.assertIn("sample", (embed.description or "").casefold())
+        self.assertIn("4 matches · 40 player records", embed.description)
+        self.assertIn("60.0% WR", embed.fields[0].value)
         self.assertIn("20 item observations", embed.fields[0].value)
-        self.assertIn("20.0% above", embed.fields[1].value)
-        self.assertIn("not a census", embed.fields[2].value)
+        self.assertEqual(embed.fields[1].value, "40.0% median WR · 1 in cohort")
+        self.assertEqual(embed.fields[2].value, "+20.0 pp")
+        self.assertEqual(embed.title, "Infinity Edge")
+
+        comparison = build_item_analysis_embed(replace(
+            analysis,
+            item_position=2,
+            champion=self.champions[0],
+            comparison_item=self.analysis_items[-1],
+            comparison_stats=LeagueItemStats(self.analysis_items[-1].item_id, 6, 9),
+        ))
+        self.assertIn("2nd completed core item", comparison.description)
+        self.assertIn("40.0% WR · 6W–9L", comparison.fields[1].value)
 
     async def test_service_preserves_history_from_all_modes(self) -> None:
         lookup = await LeagueService(FakeRiotClient()).player_lookup(  # type: ignore[arg-type]

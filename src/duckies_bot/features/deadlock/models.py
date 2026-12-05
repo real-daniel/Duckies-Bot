@@ -96,6 +96,7 @@ class ItemAnalysis:
     hero: HeroSummary | None = None
     comparison_item: ItemSummary | None = None
     comparison_stats: ItemStats | None = None
+    match_mode: str = "ranked"
 
     @property
     def win_rate_delta(self) -> float | None:
@@ -157,6 +158,7 @@ class HeroAnalysis:
     verdict: str
     comparison_hero: HeroSummary | None = None
     comparison_stats: HeroStats | None = None
+    match_mode: str = "ranked"
 
     @property
     def win_rate_delta(self) -> float | None:

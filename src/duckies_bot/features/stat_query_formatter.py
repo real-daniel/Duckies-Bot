@@ -2,17 +2,21 @@
 
 import discord
 
-from ..presentation import finish_embed, make_embed
+from ..presentation import make_embed
 from .stat_queries import METRIC_LABELS, StatQueryResult
 
 
+def format_ask_record(wins: int, losses: int, count: int, rate: float | None, unit: str) -> str:
+    record = f"{wins:,}W–{losses:,}L · {count:,} {unit}"
+    return f"{rate:.1%} WR · {record}" if rate is not None else record
+
+
 def build_stat_query_embed(result: StatQueryResult) -> discord.Embed:
-    direction = "highest" if result.direction == "high" else "lowest"
-    cohort = "the named characters" if result.subjects_only else "the eligible roster"
+    direction = "High to low" if result.direction == "high" else "Low to high"
+    cohort = "Named characters" if result.subjects_only else "Eligible roster"
     lines = [
         result.scope,
-        f"Rank #1 is {direction} among {cohort} for each metric. "
-        f"Minimum {result.minimum_games:,} games per character.",
+        f"{cohort} · {direction} · Min. {result.minimum_games:,} games per character",
         "",
     ]
     for entry in result.entries:
@@ -27,10 +31,10 @@ def build_stat_query_embed(result: StatQueryResult) -> discord.Embed:
             f"{entry.games:,} games"
         )
     if not result.entries:
-        lines.append("There weren't enough comparable records for this query.")
+        lines.append("No qualifying results.")
     if result.missing_subjects:
         missing = ", ".join(discord.utils.escape_markdown(name) for name in result.missing_subjects)
-        lines.append(f"No qualifying stats found for {missing}.")
+        lines.append(f"Missing stats · {missing}")
     embed = make_embed("Character stat rankings", "\n".join(lines), tone="info")
-    finish_embed(embed, "Character stat rankings", source=result.source, context="Match data")
+    embed.set_footer(text=result.source)
     return embed

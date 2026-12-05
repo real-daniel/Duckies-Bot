@@ -1258,7 +1258,7 @@ class DeadlockItemAnalysisTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DeadlockFormatterTests(unittest.TestCase):
-    def test_item_analysis_embed_explains_sample_and_comparison(self) -> None:
+    def test_item_analysis_embed_shows_numbers_without_a_verdict(self) -> None:
         analysis = ItemAnalysis(
             item=self._analysis_item(),
             stats=ItemStats(1, 72, 48, 120, 110, 1500.0, 0.0),
@@ -1275,10 +1275,12 @@ class DeadlockFormatterTests(unittest.TestCase):
 
         embed = build_item_analysis_embed(analysis)
 
-        self.assertIn("Strong", embed.title or "")
+        self.assertEqual(embed.title, "Glass Cannon")
+        self.assertIn("60.0% WR", embed.fields[0].value)
         self.assertIn("120 purchases", embed.fields[0].value)
-        self.assertIn("9.0% above", embed.fields[1].value)
-        self.assertIn("correlation", embed.fields[2].value)
+        self.assertEqual(embed.fields[1].value, "51.0% median WR · 3 in cohort")
+        self.assertEqual(embed.fields[2].value, "+9.0 pp")
+        self.assertIn("Oracle–Phantom", embed.description)
         self.assertEqual(embed.url, "https://example.test/patch")
 
     @staticmethod
