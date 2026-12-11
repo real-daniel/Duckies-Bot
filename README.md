@@ -1,9 +1,7 @@
 # Duckies Bot
 
-Discord bot for PvE Escape from Tarkov information. It uses the supported
-static datasets at `https://json.tarkov.dev`.
-
-It also supports reusable Steam account links and Deadlock live-match lookups:
+Discord bot for Deadlock, League of Legends, and MapleStory with reusable Steam
+account links and Deadlock live-match lookups.
 
 - `/league player riot_id:<name#tag> region:<platform>` shows official ranked
   standings and recent match history across every returned queue. Choose any
@@ -86,31 +84,6 @@ It also supports reusable Steam account links and Deadlock live-match lookups:
   match from Deadlock's active top-200 Watch feed. The feed is cached for 30 seconds.
 - `/deadlock chat-stop` and `/deadlock watch-stop` accept either a match ID or
   screenshot and stop a session when run by its requester or an appropriate moderator.
-
-- `/tarkov item name:<name>` shows PvE flea prices, the best trader sell price,
-  and related tasks.
-- `/tarkov task name:<name> detailed:<true|false>` shows a raid-prep summary
-  with required items, keys, objectives, clickable maps, prerequisites, and
-  rewards. Detailed mode expands every objective and reward.
-- `/tarkov quest-log screenshot:<image> detailed:<true|false>` reads up to four
-  English quest-log screenshots locally, recognizes task names, and combines
-  their items, Found-in-Raid requirements, keys, maps, and objectives. Uncertain
-  text is shown separately rather than silently guessed.
-- `/tarkov status` shows the global EFT status, every reported service component,
-  and active or recent notices from `json.tarkov.dev/status`.
-- `/tarkov craft-profit top:<1-20> sort_by:<profit|hourly>` ranks PvE crafts
-  using consumed material cost, reusable tool capital, and robust recent flea
-  floors.
-- `/tarkov barter-profit top:<1-20>` ranks PvE trader barters by gross savings.
-- `/tarkov flips top:<1-20> include_task_locked:<true|false> pmc_level:<1-100>
-high_liquidity_only:<true|false>` ranks items bought from traders and resold
-  on the PvE flea market. It can exclude task unlocks, estimate accessible
-  loyalty levels from PMC level, and hide low-liquidity items.
-
-Profit rankings use median recent flea-floor samples with outlier filtering and
-fall back to the latest low or trader price when history is unavailable. Values
-are gross estimates and do not include flea fees, fuel, or user-specific trader
-access.
 
 ## Setup
 
@@ -206,7 +179,6 @@ in-memory, expire after ten minutes, and retain at most four 140-character user 
 
 Optional settings:
 
-- `TARKOV_API_URL` defaults to `https://json.tarkov.dev`.
 - `DEADLOCK_API_URL` defaults to `https://api.deadlock-api.com`.
 - `DEADLOCK_API_KEY` is optional.
 - `RIOT_API_KEY` enables Riot-backed League player and match lookups.

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "duckies-bot"
 version = "0.1.0"
-description = "Discord bot for PvE Escape from Tarkov information from json.tarkov.dev"
+description = "Discord bot for Deadlock, League of Legends, and MapleStory"
 requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.10,<4",
