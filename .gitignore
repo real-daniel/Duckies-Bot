@@ -10,5 +10,6 @@ __pycache__/
 /build/
 /dist/
 /DuckiesCompanion.spec
+/DuckiesCompanionService.spec
 data.json
 data/

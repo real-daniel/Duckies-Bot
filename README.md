@@ -173,6 +173,85 @@ The distributable is written to `dist\DuckiesCompanion.exe`. It is a windowed,
 single-file build with the Duckies app icon; copy that one executable to another
 Windows PC and run it.
 
+### Headless Windows service
+
+Share `dist\DuckiesCompanionSetup.exe` to install the service without a terminal.
+Run `/deadlock companion-pair` in Discord, copy the code block from the bot’s
+reply, and click **Paste Discord pairing** in Setup. Confirm the Steam library,
+exit Steam if Setup is enabling console logging, and click **Install and start**.
+Accept the Windows administrator prompt when opening Setup. Once monitoring is
+running, launch Deadlock and start a new match to check delivery in Discord.
+
+To build the setup executable, install `requirements-companion-build.txt` and
+run `scripts\build_companion_setup.ps1` on Windows.
+
+#### Command-line setup
+
+The optional service is a separate companion implementation for PCs that should
+detect and report matches from boot without opening the desktop companion. It
+does not launch Steam or display a window. The desktop app and service can be
+built and installed independently, but should not run at the same time because
+they watch the same log and may submit the same match.
+
+Build the service executable on Windows:
+
+```powershell
+python -m pip install -r requirements-companion-build.txt
+powershell -ExecutionPolicy Bypass -File scripts/build_companion_service.ps1
+```
+
+Open an administrator PowerShell in `dist`, then configure and install it:
+
+```powershell
+.\DuckiesCompanionService.exe configure
+.\DuckiesCompanionService.exe --startup delayed install
+.\DuckiesCompanionService.exe start
+```
+
+With no options, `configure` imports the Steam library, HTTPS endpoint, and
+pairing token already saved by the desktop companion. It can also be configured
+without ever using the desktop app:
+
+```powershell
+.\DuckiesCompanionService.exe configure `
+  --steamapps "D:\SteamLibrary\steamapps" `
+  --endpoint "https://companion.example.com/v1/companion/matches"
+```
+
+If no token is available from desktop settings, the command prompts for it
+without echoing it or placing it in PowerShell history. `--token` is also
+available for scripted deployments.
+
+Enable logging once in Steam under Deadlock's **Properties → General → Launch
+Options** by adding `-condebug`. For command-line setup, fully exit Steam and run:
+
+```powershell
+.\DuckiesCompanionService.exe enable-condebug
+```
+
+The command updates all detected Steam profiles and preserves existing launch
+flags. Pass `--steam-account-id <userdata-folder-id>` to update only one profile.
+For a custom Steam installation, pass `--steam-root` with the folder
+containing `steam.exe`. The flag applies the next time Steam launches Deadlock.
+
+The service stores machine-level configuration in
+`%ProgramData%\Duckies Companion\service-settings.json`. The pairing token is
+protected with Windows DPAPI rather than written as plaintext, and the settings
+file is restricted to LocalSystem and administrators. Configuration changes
+take effect after restarting the service. Operational messages and delivery
+failures are written to Windows Event Viewer.
+
+Service lifecycle commands are:
+
+```powershell
+.\DuckiesCompanionService.exe stop
+.\DuckiesCompanionService.exe start
+.\DuckiesCompanionService.exe restart
+.\DuckiesCompanionService.exe remove
+```
+
+The running service reads the log created by `-condebug`.
+
 Enable **Message Content Intent** for the bot in the Discord Developer Portal. Duckies uses
 it only to read direct replies to registered `/ask` response messages; sessions are owner-only,
 in-memory, expire after ten minutes, and retain at most four 140-character user turns.
